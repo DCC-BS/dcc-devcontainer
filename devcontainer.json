@@ -1,0 +1,88 @@
+{
+    // Generic multi-repo dev container: open ANY directory (the "workspace
+    // root") and everything inside it appears under /workspace — e.g.
+    // /workspace/text-mate-frontend, /workspace/text-mate-backend.
+    // Per-repo tools come from each project's own mise.toml, installed lazily
+    // on first entry. Copy this .devcontainer folder into a directory and open
+    // it — see ../README.md.
+    "name": "dcc-workspace",
+    "image": "ghcr.io/dcc-bs/dcc-docker-images/devcontainer:24.04",
+    // Run as root: mise's `bootstrap packages apply` (apt) needs it, and on
+    // rootless Docker container root maps to your host uid — bind-mount writes
+    // land owned by you, not a subuid (that trap was DevPod's local-folder
+    // agent, which this setup does not use).
+    "remoteUser": "root",
+    "containerUser": "root",
+    "updateRemoteUserUID": false,
+    // SELinux-enforcing hosts (Fedora/RHEL): bind-mounted host files keep
+    // their user_home_t label, which container_t is denied regardless of uid.
+    // network host: under rootless Docker this is the daemon's netns, so
+    // sidecars published by the host daemon (vllm 8001, docling 5001) are
+    // reachable at localhost:PORT — verified on Docker 29.10.1 rootless.
+    // `host-gateway` also reaches them, but the projects' varlock schemas
+    // have no host.docker.internal branch, so localhost is the zero-touch path.
+    "runArgs": ["--security-opt", "label=disable", "--network", "host"],
+    // The opened directory itself becomes /workspace (one mount, no copy).
+    "workspaceFolder": "/workspace",
+    "workspaceMount": "source=${localWorkspaceFolder},target=/workspace,type=bind",
+    "containerEnv": {
+        // The VS Code Dev Containers extension injects REMOTE_CONTAINERS=true,
+        // and the projects' varlock schemas then switch LLM URLs to
+        // textmate-dev network aliases (http://docling:5001 …) that only
+        // resolve when a workspace container joins that network. This
+        // container never joins it — it reaches sidecars on localhost — so
+        // force the schema's localhost branch. containerEnv covers plain
+        // `docker exec` shells, remoteEnv covers VS Code-spawned processes.
+        "REMOTE_CONTAINERS": "",
+        // SSH agent forwarding without VS Code: the host agent socket is
+        // bind-mounted at /ssh-agent (see mounts) — point every shell at it,
+        // including plain `docker exec` shells that never see remoteEnv.
+        "SSH_AUTH_SOCK": "/ssh-agent",
+        // The mounted ~/.gitconfig sets a DevPod-only HTTPS credential helper
+        // (`!/usr/local/bin/devpod agent git-credentials`), which does not
+        // exist here. Env-based git config outranks it; an empty helper resets
+        // the list. Private HTTPS clones: switch to their SSH remote or run
+        // `gh auth login && gh auth setup-git` inside the container.
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "credential.helper",
+        "GIT_CONFIG_VALUE_0": "",
+        // Install a project's missing mise tools automatically on first
+        // entry; the project's postinstall hook then runs its own setup
+        // (bun install / uv sync / Playwright browsers).
+        "MISE_AUTO_INSTALL": "true"
+    },
+    "remoteEnv": {
+        "REMOTE_CONTAINERS": "",
+        // Fixed container path of the mounted host agent socket — NOT
+        // ${localEnv:SSH_AUTH_SOCK}: that host path does not exist here.
+        "SSH_AUTH_SOCK": "/ssh-agent",
+        // pass-cli reads the Proton Pass key material from the filesystem
+        "PROTON_PASS_KEY_PROVIDER": "fs"
+    },
+    // Stages personal coding-agent state on the HOST (opt-in per user) and
+    // mounts it read-only. The staging script lives in YOUR home, not the
+    // repo — create ~/.config/devcontainer/host-sync.sh to opt in.
+    // Without it: the staging dir is cleared and nothing personal is shared.
+    "initializeCommand": "mkdir -p \"$HOME/.cache/devcontainer-agent-state\" && if [ -f \"$HOME/.config/devcontainer/host-sync.sh\" ]; then bash \"$HOME/.config/devcontainer/host-sync.sh\"; else find \"$HOME/.cache/devcontainer-agent-state\" -mindepth 1 -delete; fi",
+    "mounts": [
+        "source=${localEnv:HOME}/.gitconfig,target=/root/.gitconfig,type=bind",
+        // Host SSH agent: git push/pull over SSH without copying keys into
+        // the container. Requires the socket to exist when the container is
+        // created (any graphical Fedora session sets SSH_AUTH_SOCK) — and a
+        // container recreate after your agent restarts, since the mount pins
+        // the socket's inode.
+        "source=${localEnv:SSH_AUTH_SOCK},target=/ssh-agent,type=bind",
+        "source=${localEnv:HOME}/.cache/devcontainer-agent-state,target=/mnt/agent-state,type=bind,readonly",
+        // Host daemon socket (rootless): lets `docker compose` inside manage
+        // the sidecars. Rootful Docker host: swap source to /var/run/docker.sock
+        "source=${localEnv:XDG_RUNTIME_DIR}/docker.sock,target=/var/run/docker.sock,type=bind"
+    ],
+    // Lazy bootstrap: walk /workspace and trust every mise.toml found
+    // (respects .gitignore, skips node_modules & friends). Tools install on
+    // first entry — nothing is preinstalled here, so create stays fast.
+    // ssh-keyscan pre-seeds GitHub host keys: without it the first SSH git
+    // operation stops at an interactive host-key prompt and fails
+    // non-interactively (the shared image only adds them via its
+    // DevPod-specific setup-workspace, which we don't run).
+    "postCreateCommand": "mkdir -p ~/.ssh && ssh-keyscan -t ed25519,rsa github.com >> ~/.ssh/known_hosts 2>/dev/null; mise trust --all"
+}
