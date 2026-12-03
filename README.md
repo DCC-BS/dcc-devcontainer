@@ -65,6 +65,10 @@ operation dies on the interactive host-key prompt.
 
 - The agent socket must exist at `devcontainer up` create time.
 - An agent restart replaces the socket inode — recreate the container.
+- No agent running on the host (`SSH_AUTH_SOCK` unset)? `devcontainer up` fails
+  at create time with
+  `invalid argument "source=,target=/ssh-agent,type=bind" for "--mount" flag: invalid value for 'source': value is empty`.
+  Start one first: `eval "$(ssh-agent -s)" && ssh-add`, then rerun.
 
 **HTTPS:** for private HTTPS repos, use the SSH remote instead, or once per
 container: `gh auth login && gh auth setup-git`.
