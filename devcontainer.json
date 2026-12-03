@@ -63,7 +63,7 @@
     // mounts it read-only. The staging script lives in YOUR home, not the
     // repo — create ~/.config/devcontainer/host-sync.sh to opt in.
     // Without it: the staging dir is cleared and nothing personal is shared.
-    "initializeCommand": "mkdir -p \"$HOME/.cache/devcontainer-agent-state\" && if [ -f \"$HOME/.config/devcontainer/host-sync.sh\" ]; then bash \"$HOME/.config/devcontainer/host-sync.sh\"; else find \"$HOME/.cache/devcontainer-agent-state\" -mindepth 1 -delete; fi",
+    "initializeCommand": "mkdir -p \"$HOME/.cache/devcontainer-agent-state\" \"$HOME/.devcontainer-run\" && ln -sfn \"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock\" \"$HOME/.devcontainer-run/docker.sock\" && if [ -f \"$HOME/.config/devcontainer/host-sync.sh\" ]; then bash \"$HOME/.config/devcontainer/host-sync.sh\"; else find \"$HOME/.cache/devcontainer-agent-state\" -mindepth 1 -delete; fi",
     "mounts": [
         "source=${localEnv:HOME}/.gitconfig,target=/root/.gitconfig,type=bind",
         // Host SSH agent: git push/pull over SSH without copying keys into
@@ -74,8 +74,12 @@
         "source=${localEnv:SSH_AUTH_SOCK},target=/ssh-agent,type=bind",
         "source=${localEnv:HOME}/.cache/devcontainer-agent-state,target=/mnt/agent-state,type=bind,readonly",
         // Host daemon socket (rootless): lets `docker compose` inside manage
-        // the sidecars. Rootful Docker host: swap source to /var/run/docker.sock
-        "source=${localEnv:XDG_RUNTIME_DIR}/docker.sock,target=/var/run/docker.sock,type=bind"
+        // the sidecars. Mounted via the stable symlink the initializeCommand
+        // creates — NOT ${localEnv:XDG_RUNTIME_DIR}: that env var is unset in
+        // non-session shells (SSH, CI, agent harnesses), which made the source
+        // resolve to the nonexistent /docker.sock and broke container create.
+        // Rootful Docker host: swap source to /var/run/docker.sock
+        "source=${localEnv:HOME}/.devcontainer-run/docker.sock,target=/var/run/docker.sock,type=bind"
     ],
     // Lazy bootstrap: walk /workspace and trust every mise.toml found
     // (respects .gitignore, skips node_modules & friends). Tools install on
