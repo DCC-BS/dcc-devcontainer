@@ -173,9 +173,9 @@ $(printf '\033[1m')Done.$(printf '\033[0m') Remaining manual steps (README → Q
   Start the container. Load your shell config first, so DOTFILES_REPO is set:
     source $rc
     dccdev up        # create/start, applies your dotfiles
-    dccdev zsh       # shell inside (dccdev help: exec, rebuild, stop, status)
+    dccdev zsh       # shell inside (dccdev help: exec, rebuild, update, stop, status)
     or VS Code (docker context devbox): open $WS → "Reopen in Container"
 
-  Inside, once per machine:
-    pass-cli login --pat '<token>' && chezmoi apply && exec zsh
+  Log in to Proton Pass, once per machine (asks for the token, hidden):
+    dccdev login     # logs in inside the container and renders your secrets
 EOF

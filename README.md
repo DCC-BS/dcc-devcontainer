@@ -129,6 +129,7 @@ whatever your docker context is. It needs the devcontainer CLI.
 | `dccdev exec <cmd>` | run one command inside, e.g. `dccdev exec claude` |
 | `dccdev rebuild` | recreate the container. Volumes (logins, history) are kept. |
 | `dccdev update` | pull the latest version of this config. It says whether a rebuild is needed; `dccdev update --rebuild` also rebuilds. |
+| `dccdev login` | log in to Proton Pass (asks for the token, hidden) and render your secrets. Once per machine; `--force` logs in again with a new token. |
 | `dccdev stop` / `dccdev status` | stop it, or show whether it runs |
 | `dccdev docker <args>` | docker against the sandbox daemon, e.g. `dccdev docker ps` |
 
@@ -141,16 +142,28 @@ install their tools, which takes a few minutes.
 
 ### 6. Log in to Proton Pass (once per machine)
 
-In a container shell:
+On the host:
 
 ```bash
-pass-cli login --pat '<token from step 4>'
-chezmoi apply      # renders your secrets
-exec zsh           # claude, gh and git are now authenticated
+dccdev login       # paste the token from step 4 (input is hidden)
 ```
 
-In VS Code, run **Developer: Reload Window** once so it picks up the
-secrets. The login is kept in a docker volume and survives rebuilds.
+This logs pass-cli in **inside the container** and runs `chezmoi apply` to
+render your secrets. The token is read by a hidden prompt in the container,
+so it never shows up in a command line, your shell history or on the host.
+Then run `exec zsh` in open container shells (claude, gh and git are now
+authenticated), and in VS Code run **Developer: Reload Window** once.
+
+The login is kept in a docker volume and survives rebuilds. If a container
+shell finds no secrets, it says so at startup and tells you what to run.
+
+The same by hand, inside the container:
+`pass-cli login --pat '<token>' && chezmoi apply && exec zsh`.
+
+**Never print the item** (`pass-cli item show`/`view` shows hidden fields in
+clear text). To check what is loaded, without values:
+`env | grep -oE '^(CLAUDE_CODE_OAUTH_TOKEN|GH_TOKEN|ZAI_API_KEY)='` or
+`gh auth status`.
 
 ### 7. Add your projects
 
@@ -167,7 +180,8 @@ sudo rsync -a --chown=devbox-$USER:devbox-$USER ~/code/<project>/ /srv/devbox-$U
 
 | I want to … | Do this |
 | --- | --- |
-| add or change a secret | edit the `env` item in Proton Pass, then `chezmoi apply` in the container and open a new shell |
+| add or change a secret | edit the `env` item in Proton Pass, then `chezmoi apply` in the container and `exec zsh` |
+| use a new Proton Pass token | `dccdev login --force` |
 | change my shell, editor or agent settings | commit to your dotfiles repo, then restart the container (or `chezmoi update`) |
 | revoke everything the container can read | delete the `devcontainer` access token in Proton Pass |
 | start working | `dccdev zsh` |
@@ -343,7 +357,8 @@ browser access, run dev servers in a terminal inside VS Code.
 | `docker currently points at a different daemon than your sandbox` | `docker context use devbox`, or export `DOCKER_HOST` as printed by `setup-host.sh` |
 | `no sandbox set up for this workspace root` | run `sudo .devcontainer/scripts/setup-host.sh <workspace-root>` |
 | `setup-dotfiles: DOTFILES_REPO is not set` | export it on the host and start VS Code / the CLI from that environment |
-| `secrets.zsh` says "No secrets" | `pass-cli info` (logged in?), check the vault/item names, then `chezmoi apply` |
+| shell start says `secrets: not loaded` | `dccdev login` on the host |
+| shell start says `secrets: pass-cli is logged in, but no secrets are loaded` | `chezmoi apply && exec zsh`. Still empty? Check the vault/item names (`pass://Devcontainer/env`). |
 | Claude: "logged in successfully", then "not logged in" | something is overwriting `~/.claude/.credentials.json`. Use `CLAUDE_CODE_OAUTH_TOKEN` and remove any credential sync (see below). |
 | VS Code git can't authenticate, terminal git can | **Developer: Reload Window** after the first `chezmoi apply` |
 | `postStartCommand` fails: `setup-dotfiles: No such file` | the pinned image is too old. Pull this repo and rebuild. |

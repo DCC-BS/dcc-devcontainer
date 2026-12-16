@@ -21,6 +21,9 @@ Usage: dccdev <command> [args]
   up            create/start the dev container (applies your dotfiles)
   zsh           open a shell in it (starts it first if needed)
   exec <cmd…>   run a command in it, e.g. dccdev exec claude
+  login [--force]
+                log in to Proton Pass (asks for the token) and render your
+                secrets; run once per machine
   rebuild       recreate the container (keeps the volumes: logins, history)
   update [--rebuild]
                 pull the latest config (git) and say whether a rebuild is
@@ -55,6 +58,33 @@ up() {
 
 ensure_up() {
     [[ -n $(container_id) ]] || up >/dev/null
+}
+
+# Log in to Proton Pass inside the container and render the secrets. The
+# token is read with a hidden prompt INSIDE the container and handed to
+# pass-cli through the environment: it never appears in a command line, the
+# shell history or on the host.
+login() {
+    need_cli
+    ensure_up
+    devcontainer exec --workspace-folder "$WS" bash -lc '
+        export PATH="$HOME/.local/share/mise/shims:$PATH"
+        command -v pass-cli >/dev/null 2>&1 ||
+            { echo "dccdev: pass-cli is not installed in the container (your dotfiles install it)." >&2; exit 1; }
+        if [[ ${1:-} != --force ]] && pass-cli info >/dev/null 2>&1; then
+            echo "pass-cli: already logged in (dccdev login --force to log in again)"
+        else
+            pass-cli logout >/dev/null 2>&1 || true
+            read -rsp "Proton Pass access token (pst_...): " token
+            echo
+            [[ -n $token ]] || { echo "dccdev: no token given." >&2; exit 1; }
+            PROTON_PASS_PERSONAL_ACCESS_TOKEN=$token pass-cli login || exit 1
+            unset token
+        fi
+        echo "applying your dotfiles (chezmoi apply)..."
+        chezmoi apply --force --no-tty
+    ' dccdev-login "$@"
+    echo "done. Open shells: exec zsh. VS Code: Developer: Reload Window."
 }
 
 update() {
@@ -99,6 +129,7 @@ case $cmd in
         ;;
     rebuild) up --remove-existing-container "$@" ;;
     update) update "$@" ;;
+    login) login "$@" ;;
     stop)
         id=$(container_id)
         if [[ -n $id ]]; then docker stop "$id" >/dev/null && echo "stopped"; else echo "not running"; fi
