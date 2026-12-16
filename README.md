@@ -18,7 +18,22 @@ Linux hosts only. Docker Desktop on macOS and Windows is not supported yet.
 
 ## Quick start
 
-Steps 1–4 are one-time setup. After that, daily work is step 5.
+**The fast way:** one command covers steps 1–3. It checks the prerequisites,
+creates the sandbox (it asks for `sudo`) and clones this repo into the
+workspace. It then offers to switch the docker context and asks for your
+dotfiles repo. Re-running it is safe.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/DCC-BS/dcc-devcontainer/main/install.sh | bash
+```
+
+Prefer to read it first?
+`curl -fsSLO https://raw.githubusercontent.com/DCC-BS/dcc-devcontainer/main/install.sh && less install.sh && bash install.sh`.
+Settings such as `DCC_WORKSPACE=…` or `DOTFILES_REPO=…` are listed at the
+top of the script. Then continue with step 4.
+
+**Step by step:** steps 1–4 are one-time setup. After that, daily work is
+step 5.
 
 ### 1. Install the prerequisites (once per machine)
 
@@ -41,7 +56,12 @@ git clone https://github.com/DCC-BS/dcc-devcontainer.git /srv/devbox-$USER/works
 ```
 
 This creates a host user `devbox-$USER` with its own rootless docker
-daemon, and the workspace root `/srv/devbox-$USER/workspace`. Don't add
+daemon, and the workspace root `/srv/devbox-$USER/workspace`.
+
+**Fedora Atomic** (Silverblue, Kinoite, …): `/srv` works. It is a symlink to
+`/var/srv`, and `/var` is writable (only `/usr` is read-only). New users and
+their homes also live under `/var`. Docker CE packages have to be layered
+with `rpm-ostree install`, followed by a reboot. Don't add
 yourself to the `docker` group: that group is equivalent to root on the
 host.
 

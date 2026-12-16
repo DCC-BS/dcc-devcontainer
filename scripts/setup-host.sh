@@ -39,7 +39,7 @@ for cmd in dockerd-rootless-setuptool.sh machinectl loginctl setfacl newuidmap n
 done
 SETUPTOOL=$(command -v dockerd-rootless-setuptool.sh)
 
-if id -nG "$HUMAN" | tr ' ' '\n' | grep -qx docker; then
+if grep -qx docker <<<"$(id -nG "$HUMAN" | tr ' ' '\n')"; then
     echo "WARNING: $HUMAN is in the 'docker' group — that is root on this host for anything" >&2
     echo "         running as you. Consider: sudo gpasswd -d $HUMAN docker" >&2
 fi
@@ -115,8 +115,13 @@ if ! sudo -H -u "$HUMAN" docker context inspect devbox >/dev/null 2>&1; then
 fi
 
 GPU_NOTE=""
-if sudo -H -u "$HUMAN" DOCKER_HOST="unix://$SOCK" docker info --format '{{json .CDISpecDirs}}' 2>/dev/null | grep -q cdi; then
+if grep -q cdi <<<"$(sudo -H -u "$HUMAN" DOCKER_HOST="unix://$SOCK" docker info --format '{{json .CDISpecDirs}}' 2>/dev/null)"; then
     GPU_NOTE=" (CDI enabled)"
+fi
+
+if [[ -n ${DCC_INSTALLER:-} ]]; then
+    echo "Sandbox daemon: $SOCK$GPU_NOTE"
+    exit 0
 fi
 
 cat <<EOF
