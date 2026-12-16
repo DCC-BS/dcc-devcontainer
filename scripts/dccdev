@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# dccdev: start and use the DCC dev container from any directory.
+# Installed by install.sh as ~/.local/bin/dccdev (a symlink to this file, so
+# `git pull` in .devcontainer updates it too).
+#
+# Talks to YOUR SANDBOX daemon only (via <workspace-root>/.host/docker.sock),
+# whatever your current docker context is. No need for `docker context use`.
+set -euo pipefail
+
+# <workspace-root>/.devcontainer/scripts/dccdev → <workspace-root>
+self=$(readlink -f "${BASH_SOURCE[0]}")
+WS=${DCC_WORKSPACE:-$(dirname "$(dirname "$(dirname "$self")")")}
+SOCK=$WS/.host/docker.sock
+
+die() { echo "dccdev: $*" >&2; exit 1; }
+
+usage() {
+    cat <<EOF
+Usage: dccdev <command> [args]
+
+  up            create/start the dev container (applies your dotfiles)
+  zsh           open a shell in it (starts it first if needed)
+  exec <cmd…>   run a command in it, e.g. dccdev exec claude
+  rebuild       recreate the container (keeps the volumes: logins, history)
+  stop          stop the container
+  status        show the container and which daemon it runs on
+  docker <…>    run docker against the sandbox daemon, e.g. dccdev docker ps
+
+Workspace root: $WS
+EOF
+}
+
+[[ -L $SOCK || -S $SOCK ]] || die "no sandbox at $WS. Run: sudo $WS/.devcontainer/scripts/setup-host.sh $WS"
+[[ -S $SOCK ]] || die "the sandbox docker daemon is not running ($(readlink "$SOCK")). Re-run: sudo $WS/.devcontainer/scripts/setup-host.sh $WS"
+export DOCKER_HOST=unix://$SOCK
+unset DOCKER_CONTEXT
+
+need_cli() {
+    command -v devcontainer >/dev/null 2>&1 ||
+        die "devcontainer CLI not found. Install it: npm i -g @devcontainers/cli  (or: mise use -g devcontainer-cli)"
+}
+
+container_id() {
+    docker ps -q --filter "label=devcontainer.local_folder=$WS"
+}
+
+up() {
+    need_cli
+    [[ -n ${DOTFILES_REPO:-} ]] || echo "dccdev: note: DOTFILES_REPO is not set, starting without your dotfiles." >&2
+    devcontainer up --workspace-folder "$WS" "$@"
+}
+
+ensure_up() {
+    [[ -n $(container_id) ]] || up >/dev/null
+}
+
+cmd=${1:-help}
+shift || true
+case $cmd in
+    up) up "$@" ;;
+    zsh | shell)
+        need_cli
+        ensure_up
+        exec devcontainer exec --workspace-folder "$WS" zsh "$@"
+        ;;
+    exec)
+        [[ $# -gt 0 ]] || die "usage: dccdev exec <command…>"
+        need_cli
+        ensure_up
+        exec devcontainer exec --workspace-folder "$WS" "$@"
+        ;;
+    rebuild) up --remove-existing-container "$@" ;;
+    stop)
+        id=$(container_id)
+        if [[ -n $id ]]; then docker stop "$id" >/dev/null && echo "stopped"; else echo "not running"; fi
+        ;;
+    status)
+        echo "workspace: $WS"
+        echo "daemon:    $DOCKER_HOST"
+        docker ps -a --filter "label=devcontainer.local_folder=$WS" \
+            --format 'container: {{.Names}} ({{.Status}})' | grep . || echo "container: none (run: dccdev up)"
+        ;;
+    docker) exec docker "$@" ;;
+    help | -h | --help) usage ;;
+    *) usage >&2; exit 1 ;;
+esac

@@ -19,9 +19,9 @@ Linux hosts only. Docker Desktop on macOS and Windows is not supported yet.
 ## Quick start
 
 **The fast way:** one command covers steps 1–3. It checks the prerequisites,
-creates the sandbox (it asks for `sudo`) and clones this repo into the
-workspace. It then offers to switch the docker context and asks for your
-dotfiles repo. Re-running it is safe.
+creates the sandbox (it asks for `sudo`), clones this repo into the
+workspace and installs the `dccdev` command. It then offers to switch the
+docker context and asks for your dotfiles repo. Re-running it is safe.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/DCC-BS/dcc-devcontainer/main/install.sh | bash
@@ -53,6 +53,7 @@ git clone https://github.com/DCC-BS/dcc-devcontainer.git /tmp/dcc-devcontainer
 sudo /tmp/dcc-devcontainer/scripts/setup-host.sh /srv/devbox-$USER/workspace
 docker context use devbox
 git clone https://github.com/DCC-BS/dcc-devcontainer.git /srv/devbox-$USER/workspace/.devcontainer
+ln -sfn /srv/devbox-$USER/workspace/.devcontainer/scripts/dccdev ~/.local/bin/dccdev
 ```
 
 This creates a host user `devbox-$USER` with its own rootless docker
@@ -103,12 +104,25 @@ variable.
 ### 5. Start the container
 
 ```bash
-devcontainer up   --workspace-folder /srv/devbox-$USER/workspace
-devcontainer exec --workspace-folder /srv/devbox-$USER/workspace zsh
+dccdev up      # create/start the container
+dccdev zsh     # open a shell in it
 ```
 
-Or in VS Code: open `/srv/devbox-$USER/workspace`, then `F1` → **Dev
-Containers: Reopen in Container**.
+`dccdev` works from any directory and always talks to your sandbox daemon,
+whatever your docker context is. It needs the devcontainer CLI.
+
+| Command | What it does |
+| --- | --- |
+| `dccdev up` | create or start the container, applying your dotfiles |
+| `dccdev zsh` | open a shell (starts the container first if needed) |
+| `dccdev exec <cmd>` | run one command inside, e.g. `dccdev exec claude` |
+| `dccdev rebuild` | recreate the container. Volumes (logins, history) are kept. |
+| `dccdev stop` / `dccdev status` | stop it, or show whether it runs |
+| `dccdev docker <args>` | docker against the sandbox daemon, e.g. `dccdev docker ps` |
+
+Or in VS Code: switch to the sandbox (`docker context use devbox`), open
+`/srv/devbox-$USER/workspace`, then `F1` → **Dev Containers: Reopen in
+Container**.
 
 Your dotfiles are applied on every start. On the very first start they also
 install their tools, which takes a few minutes.
@@ -144,7 +158,8 @@ sudo rsync -a --chown=devbox-$USER:devbox-$USER ~/code/<project>/ /srv/devbox-$U
 | add or change a secret | edit the `env` item in Proton Pass, then `chezmoi apply` in the container and open a new shell |
 | change my shell, editor or agent settings | commit to your dotfiles repo, then restart the container (or `chezmoi update`) |
 | revoke everything the container can read | delete the `devcontainer` access token in Proton Pass |
-| update this config | `git -C /srv/devbox-$USER/workspace/.devcontainer pull`, then rebuild: `devcontainer up --workspace-folder <workspace-root> --remove-existing-container` |
+| start working | `dccdev zsh` |
+| update this config | `git -C /srv/devbox-$USER/workspace/.devcontainer pull`, then `dccdev rebuild` |
 
 ---
 

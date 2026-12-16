@@ -7,7 +7,8 @@
 #   1. checks the prerequisites and tells you what is missing
 #   2. sudo scripts/setup-host.sh: sandbox user devbox-$USER with its own
 #      rootless docker daemon + the workspace root (see README → How it works)
-#   3. clones this repo into <workspace-root>/.devcontainer (or pulls it)
+#   3. clones this repo into <workspace-root>/.devcontainer (or pulls it) and
+#      installs the `dccdev` command (~/.local/bin/dccdev: dccdev up, dccdev zsh)
 #   4. asks whether to switch your docker CLI to the sandbox (context "devbox")
 #   5. asks for your chezmoi dotfiles repo and adds DOTFILES_REPO to your
 #      shell config
@@ -43,28 +44,59 @@ bold "Checking prerequisites"
 [[ $(uname -s) == Linux ]] || die "Linux only."
 [[ $EUID -ne 0 ]] || die "run as your own user, not root (the script uses sudo where needed)."
 
-missing=()
-for cmd in git sudo docker dockerd-rootless-setuptool.sh machinectl loginctl setfacl newuidmap newgidmap; do
-    command -v "$cmd" >/dev/null 2>&1 || missing+=("$cmd")
-done
-if ((${#missing[@]})); then
-    echo "Missing: ${missing[*]}"
-    if command -v rpm-ostree >/dev/null 2>&1; then
-        echo "Fedora Atomic (add the Docker CE repo to /etc/yum.repos.d first, then reboot after layering):"
-        echo "  sudo rpm-ostree install docker-ce docker-ce-cli docker-ce-rootless-extras"
-    elif command -v dnf >/dev/null 2>&1; then
-        echo "Fedora/RHEL (Docker CE repo: https://docs.docker.com/engine/install/fedora/):"
-        echo "  sudo dnf install git docker-ce docker-ce-cli docker-ce-rootless-extras systemd-container acl shadow-utils"
-    elif command -v apt-get >/dev/null 2>&1; then
-        echo "Debian/Ubuntu (Docker CE repo: https://docs.docker.com/engine/install/ubuntu/):"
-        echo "  sudo apt-get install git docker-ce docker-ce-cli docker-ce-rootless-extras systemd-container acl uidmap"
+# Package manager, for the install hints below.
+if command -v rpm-ostree >/dev/null 2>&1; then
+    PKG="sudo rpm-ostree install" UIDMAP=shadow-utils
+    DOCKER_NOTE="Docker CE: add its repo to /etc/yum.repos.d (https://docs.docker.com/engine/install/fedora/), layer the packages, then reboot."
+elif command -v dnf >/dev/null 2>&1; then
+    PKG="sudo dnf install" UIDMAP=shadow-utils
+    DOCKER_NOTE="Docker CE: add its repo first (https://docs.docker.com/engine/install/fedora/)."
+elif command -v apt-get >/dev/null 2>&1; then
+    PKG="sudo apt-get install" UIDMAP=uidmap
+    DOCKER_NOTE="Docker CE: add its repo first (https://docs.docker.com/engine/install/ubuntu/)."
+else
+    PKG="install" UIDMAP=uidmap DOCKER_NOTE="Docker CE: https://docs.docker.com/engine/install/"
+fi
+
+has() { local c; for c; do command -v "$c" >/dev/null 2>&1 || return 1; done; }
+has_vscode() { has code || has codium || flatpak info com.visualstudio.code >/dev/null 2>&1; }
+has_cdi() { [[ -e /etc/cdi/nvidia.yaml || -e /var/run/cdi/nvidia.yaml ]]; }
+
+failed=0
+check() { # check required|optional <label> <hint> <test command…>
+    local kind=$1 label=$2 hint=$3
+    shift 3
+    if "$@"; then
+        printf '  \033[32m✓\033[0m %s\n' "$label"
+    elif [[ $kind == required ]]; then
+        printf '  \033[31m✗\033[0m %-28s %s\n' "$label" "$hint"
+        failed=1
+    else
+        printf '  \033[33m!\033[0m %-28s %s\n' "$label" "$hint"
     fi
-    die "install the missing tools, then run this again."
+}
+
+echo "Required:"
+check required "git" "$PKG git" has git
+check required "sudo" "$PKG sudo" has sudo
+check required "docker CLI" "$PKG docker-ce-cli" has docker
+check required "rootless docker" "$PKG docker-ce docker-ce-rootless-extras" has dockerd-rootless-setuptool.sh
+check required "systemd-container" "$PKG systemd-container" has machinectl loginctl
+check required "acl" "$PKG acl" has setfacl
+check required "uidmap" "$PKG $UIDMAP" has newuidmap newgidmap
+check required "devcontainer CLI (dccdev)" "npm i -g @devcontainers/cli  (or: mise use -g devcontainer-cli)" has devcontainer
+echo "Optional:"
+check optional "VS Code" "only for \"Reopen in Container\": https://code.visualstudio.com" has_vscode
+check optional "pass-cli (host)" "to create the Proton Pass token: mise use -g aqua:protonpass/pass-cli" has pass-cli
+check optional "claude (host)" "to create CLAUDE_CODE_OAUTH_TOKEN: curl -fsSL https://claude.ai/install.sh | bash" has claude
+if has nvidia-smi; then
+    check optional "NVIDIA CDI spec (GPUs)" "sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml" has_cdi
 fi
-if ! command -v devcontainer >/dev/null 2>&1 && ! command -v code >/dev/null 2>&1; then
-    warn "neither the devcontainer CLI nor VS Code found: install one to start the container (npm i -g @devcontainers/cli)."
+
+if ((failed)); then
+    [[ $(has docker && has dockerd-rootless-setuptool.sh && echo ok) == ok ]] || echo "  $DOCKER_NOTE"
+    die "install the missing (✗) tools, then run this again."
 fi
-echo "ok"
 
 # --- 2. sandbox + workspace root ------------------------------------------
 bold "Setting up the sandbox (sudo) for workspace $WS"
@@ -82,18 +114,28 @@ else
 fi
 echo "ok"
 
+bold "Installing the dccdev command"
+BIN=$HOME/.local/bin
+mkdir -p "$BIN"
+ln -sfn "$WS/.devcontainer/scripts/dccdev" "$BIN/dccdev"
+echo "$BIN/dccdev → $WS/.devcontainer/scripts/dccdev"
+case ":$PATH:" in
+    *":$BIN:"*) ;;
+    *) warn "$BIN is not on your PATH: add  export PATH=\"\$HOME/.local/bin:\$PATH\"  to your shell config." ;;
+esac
+
 # --- 4. docker context --------------------------------------------------------
 bold "Docker context"
 current=$(docker context show 2>/dev/null || echo "?")
 if [[ $current == devbox ]]; then
     echo "already using the devbox context"
 else
-    choice=${DCC_USE_CONTEXT:-$(ask "Switch your docker CLI (and VS Code) to the sandbox now? Current: $current. [Y/n]" y)}
+    choice=${DCC_USE_CONTEXT:-$(ask "Switch your docker CLI and VS Code to the sandbox now? (dccdev works either way) Current: $current. [Y/n]" y)}
     if [[ $choice =~ ^[Yy] ]]; then
         docker context use devbox >/dev/null
         echo "switched. Back to your own daemon: docker context use $current"
     else
-        echo "not switched. Before starting the container: docker context use devbox"
+        echo "not switched. dccdev works anyway; for VS Code: docker context use devbox"
     fi
 fi
 
@@ -128,10 +170,10 @@ $(printf '\033[1m')Done.$(printf '\033[0m') Remaining manual steps (README → Q
         pass-cli personal-access-token create --name devcontainer --expiration 1y
         pass-cli personal-access-token access grant --personal-access-token-name devcontainer --vault-name Devcontainer
 
-  Start the container (from a NEW terminal):
-    devcontainer up   --workspace-folder $WS
-    devcontainer exec --workspace-folder $WS zsh
-    or VS Code: open $WS → "Reopen in Container"
+  Start the container (from a NEW terminal, so DOTFILES_REPO is set):
+    dccdev up        # create/start, applies your dotfiles
+    dccdev zsh       # shell inside (dccdev help: exec, rebuild, stop, status)
+    or VS Code (docker context devbox): open $WS → "Reopen in Container"
 
   Inside, once per machine:
     pass-cli login --pat '<token>' && chezmoi apply && exec zsh
