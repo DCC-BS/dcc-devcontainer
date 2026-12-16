@@ -29,8 +29,8 @@
     "workspaceFolder": "${localWorkspaceFolder}",
     "workspaceMount": "source=${localWorkspaceFolder},target=${localWorkspaceFolder},type=bind",
     // Runs on the HOST as you, before create/start: refuses to continue unless
-    // docker points at your sandbox daemon, then stages your git identity and
-    // (opt-in) non-secret agent settings into <workspace-root>/.host/.
+    // docker points at your sandbox daemon, then stages your git identity
+    // (user.name / user.email) into <workspace-root>/.host/.
     // The script is read-only to the sandbox, so the container cannot change
     // what runs here.
     "initializeCommand": "bash \"${localWorkspaceFolder}/.devcontainer/scripts/host-init.sh\" \"${localWorkspaceFolder}\"",
@@ -45,9 +45,9 @@
         "REMOTE_CONTAINERS": "",
         // Git, configured from the environment (no host ~/.gitconfig mount):
         //  0: identity staged by host-init.sh (user.name / user.email only)
-        //  1+2: GitHub over HTTPS with gh's credential helper — log in once
-        //       per machine with `gh auth login` (fine-grained token, see
-        //       README); the login lives in the dcc-devcontainer-gh volume.
+        //  1+2: GitHub over HTTPS with gh's credential helper, which hands
+        //       git the GH_TOKEN your dotfiles render from Proton Pass. No
+        //       `gh auth login` needed.
         //  3+4: SSH remotes (git@github.com:…) are rewritten to HTTPS, so
         //       existing clones keep working without an SSH agent.
         "GIT_CONFIG_COUNT": "5",
@@ -61,8 +61,10 @@
         "GIT_CONFIG_VALUE_3": "git@github.com:",
         "GIT_CONFIG_KEY_4": "url.https://github.com/.insteadOf",
         "GIT_CONFIG_VALUE_4": "ssh://git@github.com/",
-        // Claude Code keeps settings, login AND .claude.json in this dir,
-        // which is a named volume — log in once, survives rebuilds.
+        // Claude Code keeps settings, history AND .claude.json in this dir,
+        // a named volume that survives rebuilds. Settings come from your
+        // dotfiles; the login from CLAUDE_CODE_OAUTH_TOKEN (Proton Pass) or
+        // a one-time /login.
         "CLAUDE_CONFIG_DIR": "/root/.claude",
         // Install a project's missing mise tools automatically on first
         // entry; the project's postinstall hook then runs its own setup.
@@ -71,7 +73,12 @@
     "remoteEnv": {
         "REMOTE_CONTAINERS": "",
         // pass-cli reads the Proton Pass key material from the filesystem
-        "PROTON_PASS_KEY_PROVIDER": "fs"
+        "PROTON_PASS_KEY_PROVIDER": "fs",
+        // Your chezmoi dotfiles (shell, editor, agent settings, secrets from
+        // Proton Pass): set DOTFILES_REPO (optionally DOTFILES_BRANCH) in your
+        // host environment. Unset = none. See README → "Dotfiles".
+        "DOTFILES_REPO": "${localEnv:DOTFILES_REPO}",
+        "DOTFILES_BRANCH": "${localEnv:DOTFILES_BRANCH}"
     },
     "mounts": [
         // The sandbox daemon's own socket (symlink created by setup-host.sh).
@@ -82,11 +89,14 @@
         // never copied from your host account.
         "source=dcc-devcontainer-gh,target=/root/.config/gh,type=volume",
         "source=dcc-devcontainer-claude,target=/root/.claude,type=volume",
-        "source=dcc-devcontainer-omp,target=/root/.omp,type=volume"
+        "source=dcc-devcontainer-omp,target=/root/.omp,type=volume",
+        // pass-cli session: log in once, used by your dotfiles for secrets.
+        "source=dcc-devcontainer-pass-cli,target=/root/.local/share/proton-pass-cli,type=volume"
     ],
     // Lazy bootstrap: trust every mise.toml in the workspace (respects
     // .gitignore, skips node_modules & friends). Tools install on first entry.
     "postCreateCommand": "mise trust --all",
-    // Copy the staged, non-secret agent settings into the volumes.
-    "postStartCommand": "bash \"${containerWorkspaceFolder}/.devcontainer/scripts/container-start.sh\""
+    // Your dotfiles (baked in the image): `chezmoi init --apply` on the first
+    // start, `chezmoi update` on later ones. No-op without DOTFILES_REPO.
+    "postStartCommand": "bash /usr/local/bin/setup-dotfiles"
 }

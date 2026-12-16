@@ -6,8 +6,8 @@
 #      points at YOUR sandbox daemon — never silently falls back to your own
 #      (or the rootful) daemon, which would undo the isolation.
 #   2. Stages your git identity (user.name / user.email only) into .host/.
-#   3. Opt-in: runs ~/.config/devcontainer/host-sync.sh <dir> to stage
-#      NON-SECRET agent settings (see examples/host-sync.sh).
+#   (Personal settings and secrets come from your chezmoi dotfiles inside
+#   the container, see README → "Dotfiles": nothing else is staged.)
 #
 # Everything staged lands in <workspace-root>/.host/, which the sandbox (and
 # so the container) can read but not change.
@@ -50,9 +50,5 @@ done
 chmod 640 "$tmp"
 mv -f "$tmp" "$HOSTDIR/gitconfig"
 
-# --- agent settings (opt-in, non-secret) ------------------------------------
+# Left over from the removed agent-settings staging: drop it.
 rm -rf "$HOSTDIR/agent-settings"
-mkdir -p "$HOSTDIR/agent-settings"
-if [[ -f $HOME/.config/devcontainer/host-sync.sh ]]; then
-    bash "$HOME/.config/devcontainer/host-sync.sh" "$HOSTDIR/agent-settings"
-fi

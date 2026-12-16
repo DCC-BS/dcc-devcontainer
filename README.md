@@ -1,133 +1,260 @@
 # dcc-devcontainer
 
-One dev container for a **workspace root** — a plain directory holding one or
-more git repos. Clone this repo into the workspace root as `.devcontainer/`,
-open it, and its contents appear in the container **at the same path**:
+One dev container for all your DCC projects. You open a **workspace root**,
+a plain folder holding your git repos, and work on any of them in a single
+container and a single VS Code window. Each repo appears at the **same path**
+inside the container as on the host.
+
+- **Tools** come from each project's own `mise.toml`. Nothing
+  project-specific is baked in.
+- **Your personal setup** (shell, editor, coding-agent settings, secrets)
+  comes from your own chezmoi dotfiles. Secrets come from Proton Pass.
+- **Your host account stays out of reach.** The container runs on a
+  per-person sandbox docker daemon.
+
+Linux hosts only. Docker Desktop on macOS and Windows is not supported yet.
+
+---
+
+## Quick start
+
+Steps 1–4 are one-time setup. After that, daily work is step 5.
+
+### 1. Install the prerequisites (once per machine)
+
+- Docker Engine with `docker-ce-rootless-extras`
+- `systemd-container` (machinectl), `acl`, `uidmap` / `shadow-utils`
+- the [devcontainer CLI](https://github.com/devcontainers/cli) or VS Code
+  with the Dev Containers extension
+- `pass-cli` (Proton Pass CLI) and `claude` on the host, for creating tokens
+  in step 4
+- GPUs only: NVIDIA Container Toolkit with a CDI spec:
+  `sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`
+
+### 2. Create your sandbox (once per machine)
+
+```bash
+git clone https://github.com/DCC-BS/dcc-devcontainer.git /tmp/dcc-devcontainer
+sudo /tmp/dcc-devcontainer/scripts/setup-host.sh /srv/devbox-$USER/workspace
+docker context use devbox
+git clone https://github.com/DCC-BS/dcc-devcontainer.git /srv/devbox-$USER/workspace/.devcontainer
+```
+
+This creates a host user `devbox-$USER` with its own rootless docker
+daemon, and the workspace root `/srv/devbox-$USER/workspace`. Don't add
+yourself to the `docker` group: that group is equivalent to root on the
+host.
+
+### 3. Set up your dotfiles (once per person)
+
+Fork or copy
+[swordbreaker/dotfiles-bs-dev](https://github.com/swordbreaker/dotfiles-bs-dev),
+or use any chezmoi repo of your own. Never commit secrets to it. Then add
+this line to your host shell config (`~/.zshrc` or `~/.bashrc`):
+
+```bash
+export DOTFILES_REPO=https://github.com/<you>/<dotfiles>.git
+```
+
+Open a new terminal. Start VS Code from an environment that has this
+variable.
+
+### 4. Put your secrets in Proton Pass (once per person)
+
+1. Create a vault **`Devcontainer`** with one item **`env`**.
+2. Add one hidden **custom field** per secret. The field name becomes the
+   environment variable name:
+
+   | Field | Value |
+   | --- | --- |
+   | `CLAUDE_CODE_OAUTH_TOKEN` | run `claude setup-token` on the host and paste the token it prints |
+   | `GH_TOKEN` | a [fine-grained GitHub token](https://github.com/settings/personal-access-tokens/new): owner `DCC-BS`, only your repos, *Contents: read and write* (plus *Pull requests* if you open PRs), with an expiry |
+   | `ZAI_API_KEY`, … | optional: provider keys for other agents |
+
+3. Create an access token that can **only read this vault**. Keep the
+   printed token for step 6:
+
+   ```bash
+   pass-cli personal-access-token create --name devcontainer --expiration 1y
+   pass-cli personal-access-token access grant \
+       --personal-access-token-name devcontainer --vault-name Devcontainer
+   ```
+
+### 5. Start the container
+
+```bash
+devcontainer up   --workspace-folder /srv/devbox-$USER/workspace
+devcontainer exec --workspace-folder /srv/devbox-$USER/workspace zsh
+```
+
+Or in VS Code: open `/srv/devbox-$USER/workspace`, then `F1` → **Dev
+Containers: Reopen in Container**.
+
+Your dotfiles are applied on every start. On the very first start they also
+install their tools, which takes a few minutes.
+
+### 6. Log in to Proton Pass (once per machine)
+
+In a container shell:
+
+```bash
+pass-cli login --pat '<token from step 4>'
+chezmoi apply      # renders your secrets
+exec zsh           # claude, gh and git are now authenticated
+```
+
+In VS Code, run **Developer: Reload Window** once so it picks up the
+secrets. The login is kept in a docker volume and survives rebuilds.
+
+### 7. Add your projects
+
+Clone your repos **inside the container** into the workspace root. They then
+belong to the sandbox user. To bring over existing clones from the host:
+
+```bash
+sudo rsync -a --chown=devbox-$USER:devbox-$USER ~/code/<project>/ /srv/devbox-$USER/workspace/<project>/
+```
+
+`cd` into a project and its tools install automatically.
+
+### Everyday tasks
+
+| I want to … | Do this |
+| --- | --- |
+| add or change a secret | edit the `env` item in Proton Pass, then `chezmoi apply` in the container and open a new shell |
+| change my shell, editor or agent settings | commit to your dotfiles repo, then restart the container (or `chezmoi update`) |
+| revoke everything the container can read | delete the `devcontainer` access token in Proton Pass |
+| update this config | `git -C /srv/devbox-$USER/workspace/.devcontainer pull`, then rebuild: `devcontainer up --workspace-folder <workspace-root> --remove-existing-container` |
+
+---
+
+## How it works
+
+### Layout
 
 ```
+host user  <you>                         host user  devbox-<you>  (created by setup-host.sh)
+├─ ~/.ssh, ~/.claude, browser, …         ├─ its own rootless dockerd   ← GPUs via NVIDIA CDI
+│                                        ├─ dev container + sidecars (vllm, docling, …)
+└─ owns .devcontainer/ and .host/ ─────► └─ workspace repos
+
 /srv/devbox-<you>/workspace/   # workspace root, opened in the container
 ├── .devcontainer/             # this repo (owned by you, read-only to the container)
-├── .host/                     # created by setup-host.sh, staged per start (read-only to the container)
+├── .host/                     # created by setup-host.sh, refreshed every start (read-only to the container)
 ├── text-mate-frontend/
 └── text-mate-backend/
 ```
 
-One container, one VS Code window, all apps. Each project's tools come from
-its own `mise.toml` — nothing project-specific is baked in here.
+The workspace is mounted at the **same path** inside and outside the
+container. So relative bind mounts in the projects' compose files
+(`./nginx.conf`) resolve correctly on the sandbox daemon.
 
-Linux hosts only (Docker Desktop on macOS/Windows is not supported yet).
+### What happens when
 
-## Security model
+| When | Where | What |
+| --- | --- | --- |
+| before every start | host, as you | `scripts/host-init.sh` refuses to continue unless docker points at **your sandbox** daemon. It then copies your git `user.name` / `user.email` into `.host/gitconfig`. |
+| container created | container | `mise trust --all` trusts every `mise.toml` in the workspace (skips `node_modules`, respects `.gitignore`) |
+| every start | container | the image's `setup-dotfiles` runs `chezmoi init --apply` (first time) or `chezmoi update`. It does nothing without `DOTFILES_REPO` and never fails the start. |
+| first `cd` into a project | container | missing mise tools install (`MISE_AUTO_INSTALL=true`), then the project's `postinstall` hook runs (`bun install`, `uv sync`, Playwright browsers) |
+| first shell in a project | container | the project's `enter` hook reminds you to log in to pass-cli if needed |
 
-The container gets a docker socket, your git credentials and your coding
-agent's login — so code inside it (a malicious dependency, a mise hook, an
-agent gone wrong) can use all of that. What it must **not** get is your host
-account. So the container runs on a **per-person sandbox docker daemon**:
+### Dotfiles and secrets
+
+Nothing personal is copied from your host account. Everything comes from
+your chezmoi repo, cloned inside the container:
 
 ```
-host user  <you>                       host user  devbox-<you>  (created by setup-host.sh)
-├─ ~/.ssh, ~/.claude, browser, …       ├─ its own rootless dockerd   ← GPUs via NVIDIA CDI
-│                                      ├─ dev container + sidecars (vllm, docling, …)
-└─ owns .devcontainer/ and .host/ ───► └─ workspace repos
+DOTFILES_REPO (host env) ──► devcontainer.json remoteEnv ──► setup-dotfiles ──► chezmoi
+                                                                                  │
+                     Proton Pass vault "Devcontainer" ◄── pass-cli (PAT, volume) ◄┘
+                                │
+                                ▼
+                     ~/.config/zsh/secrets.zsh  (export CLAUDE_CODE_OAUTH_TOKEN=… GH_TOKEN=…)
+                                │  sourced by ~/.zshenv
+                                ▼
+                     claude · gh · git · omp · VS Code (shell env probe)
 ```
+
+- A chezmoi template reads the item `pass://Devcontainer/env`. It turns each
+  custom field into an `export`. Until pass-cli is logged in, the file is
+  rendered empty, and the rest of the dotfiles still apply.
+- The secrets are **long-lived tokens made for the container**, e.g. from
+  `claude setup-token`. They are not copies of your host logins.
+- Never sync files that tools rewrite at runtime, whether from the host or
+  through chezmoi: `~/.claude/.credentials.json`, `~/.claude.json`, omp's
+  `agent.db`, gh's `hosts.yml`. OAuth refresh tokens are single-use, so a
+  copy goes stale as soon as the original refreshes. Claude then reports
+  "logged in successfully", followed by "not logged in".
+
+### Git and GitHub
+
+git is configured through environment variables in `devcontainer.json`; your
+host `~/.gitconfig` is not mounted:
+
+- **Identity:** `user.name` / `user.email`, copied from the host on every
+  start.
+- **Auth:** gh's credential helper (`gh auth git-credential`) hands git the
+  `GH_TOKEN` from Proton Pass. No `gh auth login` is needed.
+- **SSH remotes** (`git@github.com:…`) are rewritten to HTTPS, so existing
+  clones work without an SSH agent.
+
+Do git work **inside the container**. On the host, the repos belong to the
+sandbox user, so git refuses to work in them ("dubious ownership"). That is
+intentional: git hooks planted from inside the container never run as you.
+Don't add the repos to `safe.directory`.
+
+### Persistent state
+
+Named volumes on your sandbox daemon. They survive rebuilds:
+
+| Volume | Mounted at | Holds |
+| --- | --- | --- |
+| `dcc-devcontainer-pass-cli` | `/root/.local/share/proton-pass-cli` | pass-cli login |
+| `dcc-devcontainer-claude` | `/root/.claude` (`CLAUDE_CONFIG_DIR`) | Claude Code history, sessions, `.claude.json` |
+| `dcc-devcontainer-omp` | `/root/.omp` | omp state |
+| `dcc-devcontainer-gh` | `/root/.config/gh` | gh preferences |
+
+Anything else in the container (including your rendered secrets) is
+recreated from your dotfiles on the next start.
+
+### Security model
+
+The container gets a docker socket, your GitHub token and your agents'
+tokens. Code inside it (a malicious dependency, a mise hook, an agent gone
+wrong) can use all of that. What it must **not** get is your host account.
 
 | A breakout from the container gets | It does **not** get |
 | --- | --- |
 | the workspace repos | your home directory, SSH keys, host `~/.gitconfig` |
 | your fine-grained GitHub token (only the repos you granted) | your host Claude/agent sessions and API keys |
-| the agent login you made inside the container | a way to run code as you (`.devcontainer/` and `.host/` are not writable by the sandbox) |
-| the sandbox's docker daemon, GPUs, network | your own or the rootful docker daemon |
+| the secrets in your `Devcontainer` vault (the token can read nothing else) | your other Proton Pass vaults |
+| the sandbox's docker daemon, GPUs, network | a way to run code as you (`.devcontainer/` and `.host/` are not writable by the sandbox), or your own or the rootful docker daemon |
 
 Hardening details:
 
-- `initializeCommand` (runs on the host as you) **refuses to start** unless
-  docker points at your sandbox daemon — it never falls back to another one.
-- The workspace root is sticky and owned by you: the sandbox can add repos but
-  cannot replace `.devcontainer/` or `.host/`.
-- Repos owned by the sandbox are "dubious ownership" for git on the host, so
-  git hooks planted from inside the container do not run as you. Do git work
-  inside the container; don't add these repos to `safe.directory`.
-- No host files are mounted besides the workspace: git identity and
-  (opt-in) agent settings are **copied** into `.host/`, credentials never are.
+- `initializeCommand` runs on the host as you. It **refuses to start**
+  unless docker points at your sandbox daemon, and never falls back to
+  another one.
+- The workspace root is sticky and owned by you. The sandbox can add repos
+  but cannot replace `.devcontainer/` or `.host/`.
+- No host files are mounted besides the workspace. Only your git identity is
+  copied into `.host/`.
 - The image is pinned by digest.
 
-Known remaining trade-offs: SELinux confinement is off (`label=disable`) and
-`mise trust --all` trusts every `mise.toml` in the workspace — both are
-contained by the sandbox account.
+Known trade-offs: SELinux confinement is off (`label=disable`), and
+`mise trust --all` trusts every `mise.toml` in the workspace. The sandbox
+account contains the damage from both.
 
-## Setup (once per person and machine)
+---
 
-Prerequisites: Docker Engine with `docker-ce-rootless-extras`,
-`systemd-container` (machinectl), `acl`, `uidmap`/`shadow-utils`; for GPUs the
-NVIDIA Container Toolkit with a CDI spec
-(`sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml`).
+## Reference
 
-```bash
-git clone https://github.com/DCC-BS/dcc-devcontainer.git /tmp/dcc-devcontainer
-sudo /tmp/dcc-devcontainer/scripts/setup-host.sh /srv/devbox-$USER/workspace
-docker context use devbox                         # point docker (and VS Code) at the sandbox
-git clone https://github.com/DCC-BS/dcc-devcontainer.git /srv/devbox-$USER/workspace/.devcontainer
-devcontainer up --workspace-folder /srv/devbox-$USER/workspace   # or VS Code → "Reopen in Container"
-devcontainer exec --workspace-folder /srv/devbox-$USER/workspace zsh
-```
-
-`setup-host.sh` is idempotent and per person (`devbox-<you>`), so it also
-works on a shared GPU server. It warns if you are in the `docker` group —
-that group is root on the host; leave it.
-
-`docker context use devbox` switches your docker CLI globally. Prefer per
-shell? `export DOCKER_HOST=unix:///run/user/<sandbox-uid>/docker.sock` (the
-setup script prints the path) — VS Code must then be started from that shell.
-
-**Repos:** clone them inside the container (they then belong to the sandbox).
-To bring existing clones over:
-`sudo rsync -a --chown=devbox-$USER:devbox-$USER ~/code/<project>/ /srv/devbox-$USER/workspace/<project>/`
-
-## First start: log in inside the container
-
-Credentials are per person, live only in named volumes on your sandbox
-daemon, and survive container rebuilds.
-
-**GitHub** — create a
-[fine-grained personal access token](https://github.com/settings/personal-access-tokens/new):
-resource owner `DCC-BS`, only the repositories you work on, permission
-*Contents: read and write* (plus *Pull requests* if you open PRs from the
-container), with an expiry. Then, inside the container:
-
-```bash
-gh auth login        # GitHub.com → HTTPS → paste the token
-```
-
-git uses it through `gh` automatically; SSH remotes (`git@github.com:…`) are
-rewritten to HTTPS, so existing clones work unchanged. Your `user.name` /
-`user.email` are copied from your host `~/.gitconfig` on every start.
-
-**Coding agent** — log in inside the container (e.g. `claude`, then `/login`).
-Prefer separate API keys for the container, with a spending limit, so you can
-revoke them independently of your host setup.
-
-**Agent settings (opt-in)** — to bring your settings (not credentials) along,
-copy [`examples/host-sync.sh`](examples/host-sync.sh) to
-`~/.config/devcontainer/host-sync.sh` and keep the agents you use. It runs on
-the host before every start; the container copies the staged files into the
-agent volumes. Files that look like they contain secrets are skipped.
-
-## Tooling: mise, lazily
-
-| Event | What happens |
-| --- | --- |
-| `devcontainer up` (create) | `mise trust --all` trusts every `mise.toml` in the workspace (skips `node_modules`, respects `.gitignore`) |
-| first `cd` into a project | missing tools auto-install (`MISE_AUTO_INSTALL=true`), then the project's `postinstall` hook runs (`bun install` / `uv sync` / Playwright browsers) |
-| first shell | project `enter` hook reminds you to `mise r pass-login` if pass-cli isn't logged in |
-
-One pass-cli login covers every project in the workspace.
-
-## Docker and GPUs inside the container
+### Docker and GPUs inside the container
 
 `docker` / `docker compose` inside the container talk to your sandbox daemon.
 Sidecars it starts are reachable at `localhost:PORT` (shared network
-namespace). Because the workspace has the same path inside and outside,
-relative bind mounts in compose files (`./nginx.conf`) just work.
+namespace).
 
 GPUs come from the host's NVIDIA CDI spec. In compose files, use either
 
@@ -141,37 +268,46 @@ deploy:
                   capabilities: [gpu]
 ```
 
-or `devices: ["nvidia.com/gpu=0"]`. **Do not use `runtime: nvidia`** — the
+or `devices: ["nvidia.com/gpu=0"]`. **Do not use `runtime: nvidia`.** The
 sandbox daemon has no nvidia runtime registered, and the device reservations
 above are all that's needed.
 
 Model caches (`HF_HOME`, `HUGGING_FACE_CACHE_DIR`) must be paths the sandbox
-can read — put them under the workspace root or the sandbox's home, not in
+can read. Put them under the workspace root or the sandbox's home, not in
 your home directory.
 
-## Dotfiles
+### Docker context
 
-Optional, set **before** `devcontainer up` — they apply only at container
-create: add a `dotfiles` block to `devcontainer.json`. The repo is cloned
-inside the container and the install command runs once:
+`docker context use devbox` switches your docker CLI globally. Prefer to
+switch per shell? Run
+`export DOCKER_HOST=unix:///run/user/<sandbox-uid>/docker.sock` (the setup
+script prints the path). VS Code must then be started from that shell.
 
-```jsonc
-"dotfiles": {
-    "repository": "your-name/dotfiles",
-    "targetPath": "~/dotfiles",
-    "installCommand": "~/dotfiles/install.sh"
-}
-```
+### VS Code
 
-Re-apply by recreating:
-`devcontainer up --workspace-folder <workspace-root> --remove-existing-container`.
+Browser access to dev servers runs through VS Code's port auto-forwarding.
+Shells from `devcontainer exec` don't get that forwarding. When you need
+browser access, run dev servers in a terminal inside VS Code.
 
-In VS Code: open the workspace root, `F1` → **Dev Containers: Reopen in
-Container**. Browser access to dev servers runs through VS Code port
-auto-forward — `devcontainer exec` shells don't see that forwarding, so run
-dev servers in a VS Code-attached terminal when you need browser access.
+### Troubleshooting
 
-## Project-specific extras
+| Symptom | Fix |
+| --- | --- |
+| `docker currently points at a different daemon than your sandbox` | `docker context use devbox`, or export `DOCKER_HOST` as printed by `setup-host.sh` |
+| `no sandbox set up for this workspace root` | run `sudo .devcontainer/scripts/setup-host.sh <workspace-root>` |
+| `setup-dotfiles: DOTFILES_REPO is not set` | export it on the host and start VS Code / the CLI from that environment |
+| `secrets.zsh` says "No secrets" | `pass-cli info` (logged in?), check the vault/item names, then `chezmoi apply` |
+| Claude: "logged in successfully", then "not logged in" | something is overwriting `~/.claude/.credentials.json`. Use `CLAUDE_CODE_OAUTH_TOKEN` and remove any credential sync (see below). |
+| VS Code git can't authenticate, terminal git can | **Developer: Reload Window** after the first `chezmoi apply` |
+| `postStartCommand` fails: `setup-dotfiles: No such file` | the pinned image is too old. Pull this repo and rebuild. |
 
-Not baked in (this file stays generic). Per project, consider adding
+### Migrating from the old host-sync setup
+
+Delete `~/.config/devcontainer/host-sync.sh` and
+`~/.cache/devcontainer-agent-state`. They hold stale copies of your host
+credentials and are no longer used. Then follow steps 3, 4 and 6 above.
+
+### Project-specific extras
+
+Not baked in, so this file stays generic. Per project, consider adding
 `customizations.vscode` extension lists.

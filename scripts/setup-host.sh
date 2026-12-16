@@ -10,7 +10,7 @@
 #   - the workspace root (outside your home), writable by the sandbox, with
 #     the sticky bit so the sandbox cannot replace your .devcontainer/ or .host/
 #   - <workspace-root>/.host/ (you own it, the sandbox can only read it):
-#     docker.sock symlink, git identity, staged agent settings
+#     docker.sock symlink, git identity
 #   - a docker context "devbox" for your own account
 #
 # Safe to re-run. Per person, so it also works on shared GPU servers.
@@ -130,5 +130,5 @@ Next steps (as $HUMAN, without sudo):
   3. Put your repos in the workspace — clone them INSIDE the container (preferred), or copy existing ones:
        sudo rsync -a --chown=$SANDBOX:$SANDBOX ~/code/<project>/ $WS/<project>/
   4. devcontainer up --workspace-folder $WS     (or open $WS in VS Code → Reopen in Container)
-  5. Inside the container, once per machine:   gh auth login   and log in to your coding agent.
+  5. Inside the container, once per machine:   pass-cli login --pat <token> && chezmoi apply   (needs DOTFILES_REPO, see README)
 EOF
