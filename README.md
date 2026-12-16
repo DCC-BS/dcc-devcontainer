@@ -128,6 +128,7 @@ whatever your docker context is. It needs the devcontainer CLI.
 | `dccdev zsh` | open a shell (starts the container first if needed) |
 | `dccdev exec <cmd>` | run one command inside, e.g. `dccdev exec claude` |
 | `dccdev rebuild` | recreate the container. Volumes (logins, history) are kept. |
+| `dccdev update` | pull the latest version of this config. It says whether a rebuild is needed; `dccdev update --rebuild` also rebuilds. |
 | `dccdev stop` / `dccdev status` | stop it, or show whether it runs |
 | `dccdev docker <args>` | docker against the sandbox daemon, e.g. `dccdev docker ps` |
 
@@ -170,7 +171,7 @@ sudo rsync -a --chown=devbox-$USER:devbox-$USER ~/code/<project>/ /srv/devbox-$U
 | change my shell, editor or agent settings | commit to your dotfiles repo, then restart the container (or `chezmoi update`) |
 | revoke everything the container can read | delete the `devcontainer` access token in Proton Pass |
 | start working | `dccdev zsh` |
-| update this config | `git -C /srv/devbox-$USER/workspace/.devcontainer pull`, then `dccdev rebuild` |
+| update this config | `dccdev update --rebuild` |
 
 ---
 

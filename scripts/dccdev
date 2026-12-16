@@ -22,6 +22,9 @@ Usage: dccdev <command> [args]
   zsh           open a shell in it (starts it first if needed)
   exec <cmd…>   run a command in it, e.g. dccdev exec claude
   rebuild       recreate the container (keeps the volumes: logins, history)
+  update [--rebuild]
+                pull the latest config (git) and say whether a rebuild is
+                needed; with --rebuild, rebuild right away if it is
   stop          stop the container
   status        show the container and which daemon it runs on
   docker <…>    run docker against the sandbox daemon, e.g. dccdev docker ps
@@ -54,6 +57,31 @@ ensure_up() {
     [[ -n $(container_id) ]] || up >/dev/null
 }
 
+update() {
+    local repo=$WS/.devcontainer before after
+    before=$(git -C "$repo" rev-parse HEAD)
+    git -C "$repo" pull --ff-only --quiet ||
+        die "could not update $repo (local changes? see: git -C $repo status)"
+    after=$(git -C "$repo" rev-parse HEAD)
+    if [[ $before == "$after" ]]; then
+        echo "already up to date: $(git -C "$repo" log -1 --format='%h %s')"
+        return
+    fi
+    echo "updated:"
+    git -C "$repo" log --format='  %h %s' "$before..$after"
+    if ! git -C "$repo" diff --quiet "$before" "$after" -- scripts/setup-host.sh; then
+        echo "setup-host.sh changed: re-run  sudo $repo/scripts/setup-host.sh $WS"
+    fi
+    if git -C "$repo" diff --quiet "$before" "$after" -- devcontainer.json; then
+        echo "devcontainer.json unchanged: no rebuild needed."
+    elif [[ ${1:-} == --rebuild ]]; then
+        echo "devcontainer.json changed: rebuilding."
+        up --remove-existing-container
+    else
+        echo "devcontainer.json changed: run  dccdev rebuild  to apply it."
+    fi
+}
+
 cmd=${1:-help}
 shift || true
 case $cmd in
@@ -70,6 +98,7 @@ case $cmd in
         exec devcontainer exec --workspace-folder "$WS" "$@"
         ;;
     rebuild) up --remove-existing-container "$@" ;;
+    update) update "$@" ;;
     stop)
         id=$(container_id)
         if [[ -n $id ]]; then docker stop "$id" >/dev/null && echo "stopped"; else echo "not running"; fi
