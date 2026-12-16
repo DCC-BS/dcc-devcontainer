@@ -12,7 +12,7 @@
     "name": "dcc-workspace",
     // Pinned by digest: a re-pushed tag cannot silently change what runs.
     // Bump deliberately: docker buildx imagetools inspect <image>:24.04
-    "image": "ghcr.io/dcc-bs/dcc-docker-images/devcontainer:24.04@sha256:d613b8db895c563a8692a2c6581315c781a4d44a052f9b01feedeab63552d277",
+    "image": "ghcr.io/dcc-bs/dcc-docker-images/devcontainer:24.04@sha256:7c8554192f6df0bd3a1c499f014216b7092e0b01e2c619d35ab29398196f4e25",
     // Root in the container = the sandbox user on the host (rootless docker),
     // and mise's `bootstrap packages apply` (apt) needs it.
     "remoteUser": "root",

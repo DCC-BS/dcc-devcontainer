@@ -46,7 +46,7 @@ container_id() {
 
 up() {
     need_cli
-    [[ -n ${DOTFILES_REPO:-} ]] || echo "dccdev: note: DOTFILES_REPO is not set, starting without your dotfiles." >&2
+    [[ -n ${DOTFILES_REPO:-} ]] || echo "dccdev: note: DOTFILES_REPO is not set, starting without your dotfiles and secrets. Run: source ~/.zshrc (or ~/.bashrc)" >&2
     devcontainer up --workspace-folder "$WS" "$@"
 }
 

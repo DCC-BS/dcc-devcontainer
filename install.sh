@@ -151,7 +151,7 @@ repo=${DOTFILES_REPO:-$(ask "Your chezmoi dotfiles repo (URL, empty = none)${exi
 if [[ -n $repo && $repo != "$existing" ]]; then
     sed -i '/^export DOTFILES_REPO=/d' "$rc" 2>/dev/null || true
     printf '\n# DCC dev container: personal dotfiles (chezmoi)\nexport DOTFILES_REPO="%s"\n' "$repo" >>"$rc"
-    echo "added DOTFILES_REPO to $rc. Open a new terminal (and restart VS Code) to pick it up."
+    echo "added DOTFILES_REPO to $rc. Load it with: source $rc  (and restart VS Code)."
 elif [[ -n $repo ]]; then
     echo "DOTFILES_REPO already set in $rc"
 else
@@ -170,7 +170,8 @@ $(printf '\033[1m')Done.$(printf '\033[0m') Remaining manual steps (README → Q
         pass-cli personal-access-token create --name devcontainer --expiration 1y
         pass-cli personal-access-token access grant --personal-access-token-name devcontainer --vault-name Devcontainer
 
-  Start the container (from a NEW terminal, so DOTFILES_REPO is set):
+  Start the container. Load your shell config first, so DOTFILES_REPO is set:
+    source $rc
     dccdev up        # create/start, applies your dotfiles
     dccdev zsh       # shell inside (dccdev help: exec, rebuild, stop, status)
     or VS Code (docker context devbox): open $WS → "Reopen in Container"

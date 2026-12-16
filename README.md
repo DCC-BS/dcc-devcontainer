@@ -77,8 +77,14 @@ this line to your host shell config (`~/.zshrc` or `~/.bashrc`):
 export DOTFILES_REPO=https://github.com/<you>/<dotfiles>.git
 ```
 
-Open a new terminal. Start VS Code from an environment that has this
-variable.
+Load it into your current terminal (or open a new one), and check it:
+
+```bash
+source ~/.zshrc            # bash: source ~/.bashrc
+echo "$DOTFILES_REPO"
+```
+
+Start VS Code from an environment that has this variable.
 
 ### 4. Put your secrets in Proton Pass (once per person)
 
@@ -103,9 +109,14 @@ variable.
 
 ### 5. Start the container
 
+If you just ran the installer or edited your shell config, load it first.
+Otherwise `DOTFILES_REPO` is empty, and the container starts without your
+dotfiles and secrets (`dccdev up` warns about this).
+
 ```bash
-dccdev up      # create/start the container
-dccdev zsh     # open a shell in it
+source ~/.zshrc  # only once after the installer; bash: source ~/.bashrc
+dccdev up        # create/start the container
+dccdev zsh       # open a shell in it
 ```
 
 `dccdev` works from any directory and always talks to your sandbox daemon,
