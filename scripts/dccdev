@@ -20,6 +20,7 @@ Usage: dccdev <command> [args]
 
   up            create/start the dev container (applies your dotfiles)
   zsh           open a shell in it (starts it first if needed)
+  zed           open the workspace in Zed (starts the container first)
   exec <cmd…>   run a command in it, e.g. dccdev exec claude
   login [--force]
                 log in to Proton Pass (asks for the token) and render your
@@ -87,6 +88,29 @@ login() {
     echo "done. Open shells: exec zsh. VS Code: Developer: Reload Window."
 }
 
+# Open the workspace in Zed, pointed at the sandbox daemon. The container is
+# started first with the devcontainer CLI, so the full lifecycle runs
+# (sandbox check, dotfiles). Needs the NATIVE Zed: the Flatpak one has no
+# docker inside its sandbox and cannot open dev containers.
+zed_open() {
+    local zed_bin
+    zed_bin=$(command -v zeditor || command -v zed || true)
+    if [[ -z $zed_bin ]]; then
+        if flatpak info dev.zed.Zed >/dev/null 2>&1; then
+            die "the Flatpak Zed cannot run docker (no docker inside its sandbox), so it cannot open dev containers.
+Install the native build next to it (goes to ~/.local, works on Fedora Atomic):
+    curl -f https://zed.dev/install.sh | sh"
+        fi
+        die "Zed not found. Install it: curl -f https://zed.dev/install.sh | sh"
+    fi
+    up >/dev/null || die "could not start the container (run: dccdev up)"
+    # Zed inherits DOCKER_HOST (the sandbox daemon) and DOTFILES_REPO from here.
+    "$zed_bin" "$WS" >/dev/null 2>&1 &
+    disown
+    echo "Zed opened on $WS. Choose \"Open in Container\" when it asks"
+    echo "(or command palette: Project: Open Remote → dev container)."
+}
+
 update() {
     local repo=$WS/.devcontainer before after
     before=$(git -C "$repo" rev-parse HEAD)
@@ -129,6 +153,7 @@ case $cmd in
         ;;
     rebuild) up --remove-existing-container "$@" ;;
     update) update "$@" ;;
+    zed) zed_open ;;
     login) login "$@" ;;
     stop)
         id=$(container_id)

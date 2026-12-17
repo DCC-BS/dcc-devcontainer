@@ -126,6 +126,7 @@ whatever your docker context is. It needs the devcontainer CLI.
 | --- | --- |
 | `dccdev up` | create or start the container, applying your dotfiles |
 | `dccdev zsh` | open a shell (starts the container first if needed) |
+| `dccdev zed` | open the workspace in Zed (native build), pointed at the sandbox. See [Zed](#zed). |
 | `dccdev exec <cmd>` | run one command inside, e.g. `dccdev exec claude` |
 | `dccdev rebuild` | recreate the container. Volumes (logins, history) are kept. |
 | `dccdev update` | pull the latest version of this config. It says whether a rebuild is needed; `dccdev update --rebuild` also rebuilds. |
@@ -349,6 +350,19 @@ script prints the path). VS Code must then be started from that shell.
 Browser access to dev servers runs through VS Code's port auto-forwarding.
 Shells from `devcontainer exec` don't get that forwarding. When you need
 browser access, run dev servers in a terminal inside VS Code.
+
+### Zed
+
+Zed can open dev containers (choose **Open in Container** when it asks, or
+command palette → **Project: Open Remote** → dev container). Use
+`dccdev zed`: it starts the container with the devcontainer CLI, so the
+sandbox check and your dotfiles run, then opens Zed with `DOCKER_HOST`
+pointing at the sandbox daemon.
+
+This needs the **native** Zed (`curl -f https://zed.dev/install.sh | sh`,
+installs to `~/.local`, fine on Fedora Atomic). The Flatpak build has no
+`docker` inside its sandbox and cannot open dev containers. Zed does not
+rebuild when `devcontainer.json` changes: run `dccdev rebuild`, then reopen.
 
 ### Troubleshooting
 
