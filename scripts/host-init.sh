@@ -6,6 +6,8 @@
 #      points at YOUR sandbox daemon — never silently falls back to your own
 #      (or the rootful) daemon, which would undo the isolation.
 #   2. Stages your git identity (user.name / user.email only) into .host/.
+#   3. Stages your SSH PUBLIC keys (~/.ssh/*.pub and the agent's keys) as
+#      .host/authorized_keys, for `ssh dccdev` (see container-ssh.sh).
 #   (Personal settings and secrets come from your chezmoi dotfiles inside
 #   the container, see README → "Dotfiles": nothing else is staged.)
 #
@@ -49,6 +51,16 @@ for key in user.name user.email; do
 done
 chmod 640 "$tmp"
 mv -f "$tmp" "$HOSTDIR/gitconfig"
+
+# --- SSH public keys (for ssh dccdev / editors over SSH) --------------------
+# Public keys only: private keys never leave your account.
+tmp=$(mktemp "$HOSTDIR/.authorized_keys.XXXXXX")
+{
+    cat "$HOME"/.ssh/*.pub 2>/dev/null || true
+    ssh-add -L 2>/dev/null || true
+} | grep -E '^(ssh|ecdsa|sk)-' | sort -u >"$tmp" || true
+chmod 640 "$tmp"
+mv -f "$tmp" "$HOSTDIR/authorized_keys"
 
 # Left over from the removed agent-settings staging: drop it.
 rm -rf "$HOSTDIR/agent-settings"

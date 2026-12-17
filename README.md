@@ -126,8 +126,9 @@ whatever your docker context is. It needs the devcontainer CLI.
 | --- | --- |
 | `dccdev up` | create or start the container, applying your dotfiles |
 | `dccdev zsh` | open a shell (starts the container first if needed) |
-| `dccdev zed` | open the workspace in Zed (native build), pointed at the sandbox. See [Zed](#zed). |
+| `dccdev zed` | open the workspace root in Zed through its dev container support (native Zed). See [Zed](#zed). |
 | `dccdev exec <cmd>` | run one command inside, e.g. `dccdev exec claude` |
+| `dccdev ssh-config` / `dccdev ssh` | add `Host dccdev` to `~/.ssh/config` (once), then `ssh dccdev` works for terminals and editors. See [SSH](#ssh-zed-vs-code-remote-ssh-terminal). |
 | `dccdev rebuild` | recreate the container. Volumes (logins, history) are kept. |
 | `dccdev update` | pull the latest version of this config. It says whether a rebuild is needed; `dccdev update --rebuild` also rebuilds. |
 | `dccdev login` | log in to Proton Pass (asks for the token, hidden) and render your secrets. Once per machine; `--force` logs in again with a new token. |
@@ -351,18 +352,50 @@ Browser access to dev servers runs through VS Code's port auto-forwarding.
 Shells from `devcontainer exec` don't get that forwarding. When you need
 browser access, run dev servers in a terminal inside VS Code.
 
+### SSH: Zed, VS Code Remote-SSH, terminal
+
+The container accepts SSH, so any SSH-capable tool can work inside it, on
+any folder. Set it up once:
+
+```bash
+dccdev ssh-config      # adds "Host dccdev" to ~/.ssh/config
+ssh dccdev             # or: dccdev ssh
+```
+
+- **Zed:** command palette → **Project: Open Remote** → SSH → `dccdev`, then
+  pick any folder, e.g. `/srv/devbox-$USER/workspace/documentation`.
+- **VS Code:** Remote-SSH → `dccdev`.
+
+How it works:
+- **No network port.** ssh's `ProxyCommand` runs `dccdev ssh-proxy`, which
+  starts `sshd -i` through `docker exec` on your sandbox daemon. sshd talks
+  over that pipe, so only you (through the sandbox's docker socket) can
+  reach it. If the container is not running, it starts first.
+- **Login with your SSH key.** On every start, `host-init.sh` copies your
+  **public** keys (`~/.ssh/*.pub` and your agent's keys) into
+  `.host/authorized_keys`. Private keys stay on the host. Password login is
+  off.
+- **Same environment as `dccdev zsh`.** On every start, `container-ssh.sh`
+  writes the container's environment (`GIT_CONFIG_*`, `CLAUDE_CONFIG_DIR`,
+  `DEVCONTAINER_WORKSPACE`, …) into sshd's config (`SetEnv`). git
+  authentication and your secrets work in SSH sessions too.
+- **Host key.** The host key changes on every rebuild, and the channel is
+  local `docker exec`, so the `dccdev` entry doesn't check it.
+
 ### Zed
 
-Zed can open dev containers (choose **Open in Container** when it asks, or
-command palette → **Project: Open Remote** → dev container). Use
-`dccdev zed`: it starts the container with the devcontainer CLI, so the
-sandbox check and your dotfiles run, then opens Zed with `DOCKER_HOST`
-pointing at the sandbox daemon.
-
-This needs the **native** Zed (`curl -f https://zed.dev/install.sh | sh`,
-installs to `~/.local`, fine on Fedora Atomic). The Flatpak build has no
-`docker` inside its sandbox and cannot open dev containers. Zed does not
-rebuild when `devcontainer.json` changes: run `dccdev rebuild`, then reopen.
+Two ways in:
+- **Over SSH (recommended):** open any folder. Needs the native Zed, like
+  the option below: the Flatpak runs ssh's `ProxyCommand` inside its
+  sandbox, where there is no `docker`. See [SSH](#ssh-zed-vs-code-remote-ssh-terminal).
+- **Zed's dev container support:** `dccdev zed` starts the container with
+  the devcontainer CLI, so the sandbox check and your dotfiles run. It then
+  opens Zed on the workspace root with `DOCKER_HOST` pointing at the sandbox
+  daemon. Choose **Open in Container** when Zed asks. This only opens the
+  workspace root, needs the **native** Zed
+  (`curl -f https://zed.dev/install.sh | sh`; the Flatpak has no `docker`),
+  and Zed does not rebuild when `devcontainer.json` changes: run
+  `dccdev rebuild`, then reopen.
 
 ### Troubleshooting
 

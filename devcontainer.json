@@ -96,7 +96,13 @@
     // Lazy bootstrap: trust every mise.toml in the workspace (respects
     // .gitignore, skips node_modules & friends). Tools install on first entry.
     "postCreateCommand": "mise trust --all",
-    // Your dotfiles (baked in the image): `chezmoi init --apply` on the first
-    // start, `chezmoi update` on later ones. No-op without DOTFILES_REPO.
-    "postStartCommand": "bash /usr/local/bin/setup-dotfiles"
+    // On every start, in parallel:
+    //  - dotfiles (baked in the image): `chezmoi init --apply` on the first
+    //    start, `chezmoi update` on later ones. No-op without DOTFILES_REPO.
+    //  - ssh: key-only SSH access over `docker exec` for editors and terminals
+    //    on the host (`ssh dccdev`, see `dccdev ssh-config`). No port opened.
+    "postStartCommand": {
+        "dotfiles": "bash /usr/local/bin/setup-dotfiles",
+        "ssh": "bash \"${containerWorkspaceFolder}/.devcontainer/scripts/container-ssh.sh\""
+    }
 }

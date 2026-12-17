@@ -22,6 +22,9 @@ Usage: dccdev <command> [args]
   zsh           open a shell in it (starts it first if needed)
   zed           open the workspace in Zed (starts the container first)
   exec <cmd…>   run a command in it, e.g. dccdev exec claude
+  ssh-config    add "Host dccdev" to ~/.ssh/config, once (for Zed, VS Code
+                Remote-SSH, ssh dccdev)
+  ssh [args]    ssh into the container (same as: ssh dccdev)
   login [--force]
                 log in to Proton Pass (asks for the token) and render your
                 secrets; run once per machine
@@ -111,6 +114,46 @@ Install the native build next to it (goes to ~/.local, works on Fedora Atomic):
     echo "(or command palette: Project: Open Remote → dev container)."
 }
 
+# SSH over `docker exec`: ssh runs this as its ProxyCommand. sshd -i speaks
+# the SSH protocol on stdin/stdout, so nothing listens on a port. stdout is
+# the SSH stream: everything else must go to stderr.
+ssh_proxy() {
+    local id
+    id=$(container_id)
+    if [[ -z $id ]]; then
+        need_cli
+        up >&2 || die "could not start the container"
+        id=$(container_id)
+    fi
+    [[ -n $id ]] || die "container not running"
+    exec docker exec -i "$id" /usr/sbin/sshd -i -e -o LogLevel=ERROR
+}
+
+# Add a "Host dccdev" entry to ~/.ssh/config (once).
+ssh_config() {
+    local cfg=$HOME/.ssh/config bin
+    bin=$self
+    install -d -m 700 "$HOME/.ssh"
+    if grep -qE '^Host[[:space:]]+dccdev([[:space:]]|$)' "$cfg" 2>/dev/null; then
+        echo "$cfg already has a 'Host dccdev' entry."
+        return
+    fi
+    touch "$cfg" && chmod 600 "$cfg"
+    cat >>"$cfg" <<CONF
+
+# DCC dev container (added by \`dccdev ssh-config\`). Connects through
+# \`docker exec\` on your sandbox daemon, no network port. The host key changes
+# on every rebuild and the channel is local, so it is not checked.
+Host dccdev
+    User root
+    ProxyCommand $bin ssh-proxy
+    StrictHostKeyChecking no
+    UserKnownHostsFile /dev/null
+    LogLevel ERROR
+CONF
+    echo "added 'Host dccdev' to $cfg. Try: ssh dccdev"
+}
+
 update() {
     local repo=$WS/.devcontainer before after
     before=$(git -C "$repo" rev-parse HEAD)
@@ -155,6 +198,9 @@ case $cmd in
     update) update "$@" ;;
     zed) zed_open ;;
     login) login "$@" ;;
+    ssh-proxy) ssh_proxy ;;
+    ssh-config) ssh_config ;;
+    ssh) exec ssh dccdev "$@" ;;
     stop)
         id=$(container_id)
         if [[ -n $id ]]; then docker stop "$id" >/dev/null && echo "stopped"; else echo "not running"; fi

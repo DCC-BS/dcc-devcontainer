@@ -12,13 +12,16 @@
 #   4. asks whether to switch your docker CLI to the sandbox (context "devbox")
 #   5. asks for your chezmoi dotfiles repo and adds DOTFILES_REPO to your
 #      shell config
-#   6. prints the remaining manual steps (Proton Pass secrets, first start)
+#   6. asks whether to add "Host dccdev" to ~/.ssh/config (ssh into the
+#      container: Zed, VS Code Remote-SSH, terminal)
+#   7. prints the remaining manual steps (Proton Pass secrets, first start)
 #
 # Settings (environment variables, all optional):
 #   DCC_WORKSPACE      workspace root            (default /srv/devbox-$USER/workspace)
 #   DCC_REF            branch/tag of this repo   (default main)
 #   DOTFILES_REPO      skip the dotfiles question and use this repo
 #   DCC_USE_CONTEXT    yes|no: switch to the devbox context without asking
+#   DCC_SSH_CONFIG     yes|no: add the ssh config entry without asking
 #   DCC_YES=1          non-interactive: accept all defaults
 set -euo pipefail
 
@@ -158,7 +161,16 @@ else
     echo "none. The container works without dotfiles, but then has no secrets. Example: https://github.com/swordbreaker/dotfiles-bs-dev"
 fi
 
-# --- 6. what is left ------------------------------------------------------
+# --- 6. SSH access --------------------------------------------------------
+bold "SSH access (Zed, VS Code Remote-SSH, ssh dccdev)"
+choice=${DCC_SSH_CONFIG:-$(ask "Add 'Host dccdev' to ~/.ssh/config? [Y/n]" y)}
+if [[ $choice =~ ^[Yy] ]]; then
+    "$WS/.devcontainer/scripts/dccdev" ssh-config
+else
+    echo "skipped. Later: dccdev ssh-config"
+fi
+
+# --- 7. what is left ------------------------------------------------------
 cat <<EOF
 
 $(printf '\033[1m')Done.$(printf '\033[0m') Remaining manual steps (README → Quick start, steps 4–7):
@@ -174,6 +186,7 @@ $(printf '\033[1m')Done.$(printf '\033[0m') Remaining manual steps (README → Q
     source $rc
     dccdev up        # create/start, applies your dotfiles
     dccdev zsh       # shell inside (dccdev help: exec, rebuild, update, stop, status)
+    ssh dccdev       # or connect over SSH (Zed: Project: Open Remote → SSH → dccdev)
     or VS Code (docker context devbox): open $WS → "Reopen in Container"
 
   Log in to Proton Pass, once per machine (asks for the token, hidden):
